@@ -224,6 +224,11 @@ async function onCode(raw) {
   log(`Looking up ${code}…`);
   const r = await L.resolveBarcode(code, S.get().settings);
   let m;
+  if (r.status === 'blocked' || r.status === 'rate') {
+    // Service problem, not a missing disc: don't clutter the review list; let the user retry later.
+    lastCode = '';
+    return log(r.status === 'rate' ? 'Barcode service is rate-limited right now. Try again later.' : "Can't reach the barcode service from the browser (blocked). Set the Lookup proxy URL in Settings (see README).", 'bad');
+  }
   if (r.status === 'ok') {
     m = S.addMovie({ ...r.movie, barcode: code });
     log(`Added: ${m.title} (${m.year}) · ${m.format}`, 'ok');
@@ -262,6 +267,7 @@ function settingsView() {
   <div class="muted">On iPhone, push works after you use Share → Add to Home Screen. Reminders are checked when the app opens; true background push comes with the server step.</div>
   <label class="f">TMDB API key (v3) · free at themoviedb.org</label><input id="s_tmdb" value="${esc(s.tmdbKey)}" autocomplete="off">
   <label class="f">OMDb API key (optional, adds IMDb / Rotten Tomatoes)</label><input id="s_omdb" value="${esc(s.omdbKey)}" autocomplete="off">
+  <label class="f">Lookup proxy URL (needed for barcode lookup, see README)</label><input id="s_proxy" value="${esc(s.proxyUrl)}" placeholder="https://moviebox-upc.yourname.workers.dev" autocomplete="off">
   <div class="row"><button class="btn" data-act="saveSettings">Save settings</button></div>
   <hr style="border-color:var(--line);margin:20px 0">
   <div class="row"><button class="btn ghost" data-act="exportJSON">Export backup (JSON)</button><button class="btn ghost" data-act="exportCSV">Export CSV</button></div>
@@ -344,7 +350,7 @@ document.addEventListener('click', async (e) => {
     case 'scanStop': return stopScanner();
     case 'manualGo': { const i = $('#manual'); const v = i.value; i.value = ''; return onCode(v); }
     case 'saveSettings':
-      S.setSettings({ remindAfterDays: Number($('#s_days').value) || 14, repeatEveryDays: Number($('#s_repeat').value) || 7, tmdbKey: $('#s_tmdb').value.trim(), omdbKey: $('#s_omdb').value.trim() });
+      S.setSettings({ remindAfterDays: Number($('#s_days').value) || 14, repeatEveryDays: Number($('#s_repeat').value) || 7, tmdbKey: $('#s_tmdb').value.trim(), omdbKey: $('#s_omdb').value.trim(), proxyUrl: $('#s_proxy').value.trim() });
       return toast('Settings saved');
     case 'enablePush': {
       if (!('Notification' in window)) return toast('Not supported in this browser');

@@ -21,15 +21,19 @@ export function cleanTitle(raw = '') {
 }
 const yearFrom = (s = '') => (s.match(/\b(19[2-9]\d|20[0-3]\d)\b/) || [])[1] || '';
 
-export async function upcLookup(code) {
+// Returns { product } on success, or { error: 'blocked' | 'rate' | 'notfound' }.
+// 'blocked' means the browser could not reach the service at all (usually CORS), see worker/upc-proxy.js.
+export async function upcLookup(code, settings = {}) {
+  const base = settings.proxyUrl ? settings.proxyUrl.replace(/\/+$/, '') + '/' : 'https://api.upcitemdb.com/prod/trial/lookup';
   try {
-    const r = await fetch(`https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(code)}`);
-    if (!r.ok) return null;
+    const r = await fetch(`${base}?upc=${encodeURIComponent(code)}`);
+    if (r.status === 429) return { error: 'rate' };
+    if (!r.ok) return { error: 'notfound' };
     const it = (await r.json()).items?.[0];
-    if (!it) return null;
-    return { raw: it.title, title: cleanTitle(it.title), year: yearFrom(it.title), format: guessFormat(`${it.title} ${it.category || ''}`) };
+    if (!it) return { error: 'notfound' };
+    return { product: { raw: it.title, title: cleanTitle(it.title), year: yearFrom(it.title), format: guessFormat(`${it.title} ${it.category || ''}`) } };
   } catch {
-    return null;
+    return { error: 'blocked' };
   }
 }
 
@@ -89,10 +93,12 @@ export async function fullDetails(tmdbId, settings) {
   return { ...d, ...(await omdbExtras(d.imdbId, settings.omdbKey)) };
 }
 
-// status: 'ok' (identified), 'partial' (found a title, couldn't match a movie), 'unknown'
+// status: 'ok' (identified), 'partial' (found a title, couldn't match a movie), 'unknown', or 'blocked' / 'rate' (service problem)
 export async function resolveBarcode(code, settings) {
-  const product = await upcLookup(code);
-  if (!product) return { status: 'unknown', movie: {} };
+  const res = await upcLookup(code, settings);
+  if (res.error === 'blocked' || res.error === 'rate') return { status: res.error, movie: {} };
+  if (res.error) return { status: 'unknown', movie: {} };
+  const product = res.product;
   if (settings.tmdbKey) {
     let hits = await tmdbSearch(product.title, product.year, settings.tmdbKey);
     if (!hits.length && product.year) hits = await tmdbSearch(product.title, '', settings.tmdbKey);

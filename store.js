@@ -1,7 +1,7 @@
 // Data layer. Everything the UI needs goes through this file, so swapping
 // localStorage for Supabase (sync across phone + desktop) later only touches here.
 const KEY = 'moviebox.v1';
-const DEFAULTS = { remindAfterDays: 14, repeatEveryDays: 7, tmdbKey: '', omdbKey: '' };
+const DEFAULTS = { remindAfterDays: 14, repeatEveryDays: 7, tmdbKey: '', omdbKey: '', proxyUrl: '' };
 
 let state = load();
 const listeners = new Set();
