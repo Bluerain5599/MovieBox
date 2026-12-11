@@ -1,0 +1,109 @@
+// Lookup pipeline: barcode -> product title (UPC service) -> movie details (TMDB) -> extra ratings (OMDb).
+// NOTE: in the browser, some of these calls can be blocked by CORS. When we add the backend,
+// move this whole file into a server function (this also keeps API keys off the device).
+const TMDB = 'https://api.themoviedb.org/3';
+const IMG = 'https://image.tmdb.org/t/p/w342';
+
+export function guessFormat(text = '') {
+  const t = text.toLowerCase();
+  if (/4k|ultra hd|uhd/.test(t)) return '4K UHD';
+  if (/blu-?ray|bluray|\bbd\b/.test(t)) return 'Blu-ray';
+  if (/dvd/.test(t)) return 'DVD';
+  return 'Blu-ray';
+}
+export function cleanTitle(raw = '') {
+  return raw
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/\b(4k|ultra hd|uhd|blu-?ray|dvd|digital( copy| hd)?|combo pack|special edition|collector'?s edition|widescreen|steelbook|\d+-disc|criterion collection)\b/gi, ' ')
+    .replace(/[-:–]\s*$/, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+const yearFrom = (s = '') => (s.match(/\b(19[2-9]\d|20[0-3]\d)\b/) || [])[1] || '';
+
+export async function upcLookup(code) {
+  try {
+    const r = await fetch(`https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(code)}`);
+    if (!r.ok) return null;
+    const it = (await r.json()).items?.[0];
+    if (!it) return null;
+    return { raw: it.title, title: cleanTitle(it.title), year: yearFrom(it.title), format: guessFormat(`${it.title} ${it.category || ''}`) };
+  } catch {
+    return null;
+  }
+}
+
+export async function tmdbSearch(query, year, key) {
+  if (!key || !query) return [];
+  try {
+    const u = `${TMDB}/search/movie?api_key=${key}&query=${encodeURIComponent(query)}${year ? `&year=${year}` : ''}`;
+    const r = await fetch(u);
+    if (!r.ok) return [];
+    return (await r.json()).results.slice(0, 8).map((m) => ({
+      tmdbId: m.id,
+      title: m.title,
+      year: (m.release_date || '').slice(0, 4),
+      poster: m.poster_path ? IMG + m.poster_path : '',
+      overview: m.overview,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function tmdbDetails(id, key) {
+  const r = await fetch(`${TMDB}/movie/${id}?api_key=${key}&append_to_response=videos,external_ids`);
+  if (!r.ok) throw new Error('TMDB ' + r.status);
+  const m = await r.json();
+  const vids = (m.videos?.results || []).filter((v) => v.site === 'YouTube');
+  const trailer = vids.find((v) => v.type === 'Trailer' && v.official) || vids.find((v) => v.type === 'Trailer') || vids[0];
+  return {
+    tmdbId: m.id,
+    imdbId: m.external_ids?.imdb_id || m.imdb_id || '',
+    title: m.title,
+    year: (m.release_date || '').slice(0, 4),
+    poster: m.poster_path ? IMG + m.poster_path : '',
+    overview: m.overview || '',
+    runtime: m.runtime || '',
+    genres: (m.genres || []).map((g) => g.name),
+    rating: m.vote_average ? Math.round(m.vote_average * 10) / 10 : '',
+    trailerKey: trailer?.key || '',
+  };
+}
+
+export async function omdbExtras(imdbId, key) {
+  if (!key || !imdbId) return {};
+  try {
+    const j = await (await fetch(`https://www.omdbapi.com/?apikey=${key}&i=${imdbId}`)).json();
+    if (j.Response === 'False') return {};
+    const rt = (j.Ratings || []).find((x) => x.Source === 'Rotten Tomatoes');
+    return { imdbRating: j.imdbRating !== 'N/A' ? j.imdbRating : '', rottenTomatoes: rt?.Value || '', director: j.Director !== 'N/A' ? j.Director : '', rated: j.Rated !== 'N/A' ? j.Rated : '' };
+  } catch {
+    return {};
+  }
+}
+
+// Full details for a chosen TMDB id, merged with OMDb extras.
+export async function fullDetails(tmdbId, settings) {
+  const d = await tmdbDetails(tmdbId, settings.tmdbKey);
+  return { ...d, ...(await omdbExtras(d.imdbId, settings.omdbKey)) };
+}
+
+// status: 'ok' (identified), 'partial' (found a title, couldn't match a movie), 'unknown'
+export async function resolveBarcode(code, settings) {
+  const product = await upcLookup(code);
+  if (!product) return { status: 'unknown', movie: {} };
+  if (settings.tmdbKey) {
+    let hits = await tmdbSearch(product.title, product.year, settings.tmdbKey);
+    if (!hits.length && product.year) hits = await tmdbSearch(product.title, '', settings.tmdbKey);
+    if (hits.length) {
+      try {
+        const d = await fullDetails(hits[0].tmdbId, settings);
+        return { status: 'ok', movie: { ...d, format: product.format } };
+      } catch {}
+    }
+  }
+  return { status: 'partial', movie: { title: product.title, year: product.year, format: product.format } };
+}
+
+export const trailerSearchUrl = (m) => `https://www.youtube.com/results?search_query=${encodeURIComponent(`${m.title} ${m.year || ''} official trailer`)}`;
