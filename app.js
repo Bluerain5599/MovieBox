@@ -1,5 +1,6 @@
 import * as S from './store.js';
 import * as L from './lookup.js';
+import * as Covers from './covers.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -27,7 +28,8 @@ const ago = (ms) => {
   const d = Math.floor((Date.now() - ms) / 86400000);
   return d <= 0 ? 'today' : d === 1 ? '1 day ago' : `${d} days ago`;
 };
-const posterStyle = (m) => (m.poster ? `style="background-image:url('${esc(m.poster)}')"` : '');
+const coverOf = (m) => (m.hasCover && Covers.url(m.id)) || m.poster || '';
+const posterStyle = (m) => (coverOf(m) ? `style="background-image:url('${esc(coverOf(m))}')"` : '');
 function download(name, text, type = 'text/plain') {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type }));
@@ -93,7 +95,7 @@ function collectionView() {
 }
 function card(m) {
   return `<div class="card" data-act="open" data-id="${m.id}">
-    <div class="poster" ${posterStyle(m)}>${m.poster ? '' : esc(m.title)}</div>
+    <div class="poster" ${posterStyle(m)}>${coverOf(m) ? '' : esc(m.title)}</div>
     <span class="tag ${m.pending ? 'review' : ''}">${m.pending ? 'Review' : esc(m.format)}</span>
     ${m.loan ? `<span class="tag lent">Lent</span>` : ''}
     <div class="meta"><div class="t">${esc(m.title)}</div><div class="s">${esc(m.year || '')} ${m.pending ? '· unmatched' : ''}</div></div>
@@ -123,6 +125,7 @@ function openDetail(id) {
     ${m.loan ? `<div class="row"><div>Lent to <b>${esc(m.loan.borrower)}</b> · ${ago(m.loan.date)}${S.daysOut(m.loan) >= m.loan.remindAfterDays ? ' <span class="over">overdue</span>' : ''}</div><button class="btn" data-act="return" data-id="${m.id}">Mark returned</button></div>`
       : `<div class="row"><input id="borrower" placeholder="Lend to… (name)"><input id="remind" type="number" min="1" style="max-width:110px" value="${S.get().settings.remindAfterDays}" title="Remind after N days"><button class="btn" data-act="lend" data-id="${m.id}">Lend</button></div><div class="muted">Reminder after the number of days shown.</div>`}
     ${m.loanHistory?.length ? `<details><summary class="muted">Loan history (${m.loanHistory.length})</summary>${m.loanHistory.map((h) => `<div class="muted">${esc(h.borrower)}: ${new Date(h.from).toLocaleDateString()} → ${new Date(h.to).toLocaleDateString()}</div>`).join('')}</details>` : ''}
+    <div class="row"><label class="btn ghost" style="text-align:center">📷 ${m.hasCover ? 'Replace my cover' : 'Add my cover photo'}<input id="coverIn" data-id="${m.id}" type="file" accept="image/*" hidden></label>${m.hasCover ? `<button class="btn ghost" data-act="rmCover" data-id="${m.id}">Remove my cover</button>` : ''}</div>
     <div class="row" style="margin-top:16px">
       <button class="btn ghost" data-act="match" data-id="${m.id}">${m.pending ? 'Find match' : 'Re-match'}</button>
       <button class="btn bad" data-act="delete" data-id="${m.id}">Remove</button>
@@ -350,7 +353,8 @@ document.addEventListener('click', async (e) => {
       return toast(`Lent to ${name}`);
     }
     case 'return': S.returnMovie(id); if ($('#dlg').open) openDetail(id); return toast('Marked returned');
-    case 'delete': if (confirm('Remove this movie from your collection?')) { S.removeMovie(id); $('#dlg').close(); } return;
+    case 'delete': if (confirm('Remove this movie from your collection?')) { S.removeMovie(id); Covers.del(id); $('#dlg').close(); } return;
+    case 'rmCover': await Covers.del(id); S.updateMovie(id, { hasCover: false }); return openDetail(id);
     case 'scanStart': return startScanner();
     case 'scanStop': return stopScanner();
     case 'manualGo': { const i = $('#manual'); const v = i.value; i.value = ''; return onCode(v); }
@@ -381,6 +385,15 @@ document.addEventListener('change', async (e) => {
   if (t.id === 'fmt') { fmtFilter = t.value; render(); }
   else if (t.id === 'status') { statusFilter = t.value; render(); }
   else if (t.id === 'bulk') bulk = t.checked;
+  else if (t.id === 'coverIn' && t.files[0]) {
+    try {
+      const id = t.dataset.id;
+      await Covers.set(id, await Covers.shrink(t.files[0]));
+      S.updateMovie(id, { hasCover: true });
+      openDetail(id);
+      toast('Cover saved');
+    } catch (err) { toast(err.message); }
+  }
   else if (t.dataset.act === 'setFormat') S.updateMovie(t.dataset.id, { format: t.value });
   else if (t.id === 'imp' && t.files[0]) {
     const f = t.files[0];
@@ -400,5 +413,5 @@ S.onChange(() => { chrome(); if (tab === 'collection' && !$('#dlg').open && !doc
 
 // ---------- boot ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-checkReminders().then(render);
+Covers.preload().then(checkReminders).then(render);
 setInterval(checkReminders, 3600000);

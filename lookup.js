@@ -11,9 +11,12 @@ export function guessFormat(text = '') {
   if (/dvd/.test(t)) return 'DVD';
   return 'Blu-ray';
 }
+const STUDIOS = /^(sony pictures( home entertainment)?|warner (bros\.?( home (video|entertainment))?|home (video|entertainment))|universal( studios)?( home (video|entertainment))?|paramount( pictures| home entertainment)?|20th century fox( home entertainment)?|walt disney( studios)?( home entertainment)?|disney|mgm( home entertainment)?|lionsgate( films)?|columbia( pictures)?|new line( cinema)?|miramax|dreamworks|criterion collection)\s*[-:\u2013|]\s*/i;
 export function cleanTitle(raw = '') {
   return raw
     .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(STUDIOS, '')
+    .replace(/\bdigital video disc\b/gi, ' ')
     .replace(/\b(4k|ultra hd|uhd|blu-?ray|dvd|digital( copy| hd)?|combo pack|special edition|collector'?s edition|widescreen|steelbook|\d+-disc|criterion collection)\b/gi, ' ')
     .replace(/[-:–]\s*$/, ' ')
     .replace(/\s+/g, ' ')
@@ -32,7 +35,7 @@ export async function upcLookup(code, settings = {}) {
     const j = await r.json();
     const it = j.items?.[0];
     if (!it) return { error: 'notfound', detail: `service has no record (code ${j.code || '?'}, total ${j.total ?? '?'})` };
-    return { product: { raw: it.title, title: cleanTitle(it.title), year: yearFrom(it.title), format: guessFormat(`${it.title} ${it.category || ''}`) } };
+    return { product: { raw: it.title, title: cleanTitle(it.title), year: yearFrom(it.title), format: guessFormat(`${it.title} ${it.category || ''}`), images: (it.images || []).filter((u) => u.startsWith('https://')) } };
   } catch {
     return { error: 'blocked' };
   }
@@ -100,17 +103,21 @@ export async function resolveBarcode(code, settings) {
   if (res.error === 'blocked' || res.error === 'rate') return { status: res.error, movie: {} };
   if (res.error) return { status: 'unknown', detail: res.detail, movie: {} };
   const product = res.product;
+  // Retailer titles are messy ("Sony Pictures - Bad Boys"), so try the whole title, then each part around a dash.
+  const candidates = [...new Set([product.title, ...product.raw.split(/\s[-\u2013:|]\s/).map(cleanTitle)])].filter((t) => t.length > 1);
+  const cover = product.images[0] || '';
   if (settings.tmdbKey) {
-    let hits = await tmdbSearch(product.title, product.year, settings.tmdbKey);
-    if (!hits.length && product.year) hits = await tmdbSearch(product.title, '', settings.tmdbKey);
-    if (hits.length) {
+    for (const t of candidates) {
+      let hits = await tmdbSearch(t, product.year, settings.tmdbKey);
+      if (!hits.length && product.year) hits = await tmdbSearch(t, '', settings.tmdbKey);
+      if (!hits.length) continue;
       try {
         const d = await fullDetails(hits[0].tmdbId, settings);
-        return { status: 'ok', movie: { ...d, format: product.format } };
+        return { status: 'ok', movie: { ...d, poster: d.poster || cover, format: product.format } };
       } catch {}
     }
   }
-  return { status: 'partial', movie: { title: product.title, year: product.year, format: product.format } };
+  return { status: 'partial', movie: { title: product.title, year: product.year, format: product.format, poster: cover } };
 }
 
 export const trailerSearchUrl = (m) => `https://www.youtube.com/results?search_query=${encodeURIComponent(`${m.title} ${m.year || ''} official trailer`)}`;
