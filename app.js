@@ -239,7 +239,7 @@ async function onCode(raw) {
     log(`Still no match for ${code}. Use Find match on its card.`, 'warn');
   } else {
     m = S.addMovie({ title: r.movie.title || `Unidentified ${code}`, year: r.movie.year || '', format: r.movie.format || 'Blu-ray', barcode: code, pending: true });
-    log(r.status === 'partial' ? `Found "${m.title}" but no movie match: saved for review` : `Barcode ${code} not found: saved for review`, 'warn');
+    log(r.status === 'partial' ? `Found "${m.title}" but no movie match in TMDB${S.get().settings.tmdbKey ? '' : ' (no TMDB key set)'}: saved for review` : `Barcode ${code} not found: ${r.detail || 'no details'}. Saved for review`, 'warn');
   }
   if (!bulk) {
     await stopScanner();

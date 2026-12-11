@@ -28,9 +28,10 @@ export async function upcLookup(code, settings = {}) {
   try {
     const r = await fetch(`${base}?upc=${encodeURIComponent(code)}`);
     if (r.status === 429) return { error: 'rate' };
-    if (!r.ok) return { error: 'notfound' };
-    const it = (await r.json()).items?.[0];
-    if (!it) return { error: 'notfound' };
+    if (!r.ok) return { error: 'notfound', detail: `service replied HTTP ${r.status}` };
+    const j = await r.json();
+    const it = j.items?.[0];
+    if (!it) return { error: 'notfound', detail: `service has no record (code ${j.code || '?'}, total ${j.total ?? '?'})` };
     return { product: { raw: it.title, title: cleanTitle(it.title), year: yearFrom(it.title), format: guessFormat(`${it.title} ${it.category || ''}`) } };
   } catch {
     return { error: 'blocked' };
@@ -97,7 +98,7 @@ export async function fullDetails(tmdbId, settings) {
 export async function resolveBarcode(code, settings) {
   const res = await upcLookup(code, settings);
   if (res.error === 'blocked' || res.error === 'rate') return { status: res.error, movie: {} };
-  if (res.error) return { status: 'unknown', movie: {} };
+  if (res.error) return { status: 'unknown', detail: res.detail, movie: {} };
   const product = res.product;
   if (settings.tmdbKey) {
     let hits = await tmdbSearch(product.title, product.year, settings.tmdbKey);
