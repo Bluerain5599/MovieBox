@@ -182,6 +182,7 @@ function renderScanLog() {
 function log(text, cls = '') {
   scanLog.unshift({ text, cls });
   renderScanLog();
+  toast(text);
 }
 function loadScript(src) {
   return new Promise((res, rej) => {
@@ -220,18 +221,22 @@ async function onCode(raw) {
   lastAt = now;
   navigator.vibrate?.(60);
   const dupe = S.findByBarcode(code);
-  if (dupe) return log(`Already in collection: ${dupe.title}`, 'warn');
+  if (dupe && !dupe.pending) return log(`Already in collection: ${dupe.title}`, 'warn');
   log(`Looking up ${code}…`);
   const r = await L.resolveBarcode(code, S.get().settings);
-  let m;
   if (r.status === 'blocked' || r.status === 'rate') {
     // Service problem, not a missing disc: don't clutter the review list; let the user retry later.
     lastCode = '';
-    return log(r.status === 'rate' ? 'Barcode service is rate-limited right now. Try again later.' : "Can't reach the barcode service from the browser (blocked). Set the Lookup proxy URL in Settings (see README).", 'bad');
+    return log(r.status === 'rate' ? 'Barcode service is rate-limited right now. Try again later.' : "Can't reach the barcode service from the browser (blocked). Check the Lookup proxy URL in Settings (see README).", 'bad');
   }
+  let m;
   if (r.status === 'ok') {
-    m = S.addMovie({ ...r.movie, barcode: code });
-    log(`Added: ${m.title} (${m.year}) · ${m.format}`, 'ok');
+    // A previously unmatched record for this barcode gets completed in place instead of duplicated.
+    m = dupe ? S.updateMovie(dupe.id, { ...r.movie, barcode: code, pending: false }) : S.addMovie({ ...r.movie, barcode: code });
+    log(`${dupe ? 'Matched' : 'Added'}: ${m.title} (${m.year}) · ${m.format}`, 'ok');
+  } else if (dupe) {
+    m = dupe;
+    log(`Still no match for ${code}. Use Find match on its card.`, 'warn');
   } else {
     m = S.addMovie({ title: r.movie.title || `Unidentified ${code}`, year: r.movie.year || '', format: r.movie.format || 'Blu-ray', barcode: code, pending: true });
     log(r.status === 'partial' ? `Found "${m.title}" but no movie match: saved for review` : `Barcode ${code} not found: saved for review`, 'warn');

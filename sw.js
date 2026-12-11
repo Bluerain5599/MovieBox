@@ -1,5 +1,5 @@
 // App-shell cache so MovieBox opens instantly and works offline. API calls are never cached here.
-const CACHE = 'moviebox-shell-v2';
+const CACHE = 'moviebox-shell-v3';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'store.js', 'lookup.js', 'manifest.webmanifest', 'vendor/html5-qrcode.min.js', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
